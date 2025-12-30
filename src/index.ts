@@ -15,15 +15,15 @@ async function main() {
   try {
     // Initialize connection (database adapter)
     connection = new MotherDuckConnection();
-    console.log("✓ MotherDuck connection initialized");
+    console.log("MotherDuck connection initialized");
 
     // Perform health check
-    console.log("✓ Running health check...");
+    console.log("Running health check...");
     console.log("  (Connecting to MotherDuck... this may take a moment)");
     const result = await connection.healthCheck();
 
     if (result.success) {
-      console.log(`✓ Health Check: PASSED (DuckDB ${result.version})`);
+      console.log(`Health Check: PASSED (DuckDB ${result.version})`);
       console.log();
       console.log("=".repeat(80));
       console.log();
@@ -37,15 +37,15 @@ async function main() {
       console.log(systemPrompt);
 
       console.log("=".repeat(80));
-      console.log("\n✓ System prompt generated successfully");
+      console.log("\nSystem prompt generated successfully");
     } else {
-      console.error("✗ Health Check: FAILED");
+      console.error("Health Check: FAILED");
       console.error(`Error: ${result.error}`);
       process.exit(1);
     }
   } catch (error) {
     console.error(
-      "\n✗ Fatal Error:",
+      "\nFatal Error:",
       error instanceof Error ? error.message : error
     );
     process.exit(1);
@@ -54,7 +54,7 @@ async function main() {
     if (connection) {
       try {
         await connection.close();
-        console.log("\n✓ Connection closed");
+        console.log("\nConnection closed");
       } catch (error) {
         console.error("Warning: Error closing connection:", error);
       }

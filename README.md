@@ -22,28 +22,42 @@ pnpm install
 
 2. **Configure environment variables**
 
-Copy the `.env.example` file to `.env`:
+Create a `.env` file in the project root:
 
 ```bash
-cp .env.example .env
+touch .env
 ```
 
-3. **Add your MotherDuck configuration**
+3. **Add your configuration**
 
-Edit `.env` and add your MotherDuck token and database name:
+Edit `.env` and add the following environment variables:
 
 ```
-MOTHERDUCK_TOKEN=your_actual_token_here
+# MotherDuck Configuration
+MOTHERDUCK_TOKEN=your_motherduck_token_here
 MOTHERDUCK_DATABASE=sample_data
+MOTHERDUCK_SCHEMA=main
+
+# Anthropic Claude Configuration (required for LLM enrichment)
+ANTHROPIC_API_KEY=your_anthropic_api_key_here
+
+# Claude Model Settings (optional)
+CLAUDE_MODEL=claude-sonnet-4.5-20250514
+MAX_THINKING_TOKENS=10000
 ```
 
-To get a MotherDuck token:
-
+**MotherDuck Setup:**
 - Sign up at [https://motherduck.com/](https://motherduck.com/)
 - Navigate to your account settings
 - Generate an access token
+- Set `MOTHERDUCK_DATABASE` to your database name (e.g., `sample_data`)
+- Set `MOTHERDUCK_SCHEMA` to your schema name (e.g., `main`)
 
-The `MOTHERDUCK_DATABASE` should be set to the name of your MotherDuck database (e.g., `sample_data`, `my_database`, etc.)
+**Anthropic API Setup:**
+- Sign up at [https://console.anthropic.com/](https://console.anthropic.com/)
+- Navigate to API Keys section
+- Generate a new API key
+- Set `ANTHROPIC_API_KEY` with your key (required for `pnpm llm-enrich`)
 
 ## Build
 
@@ -55,7 +69,9 @@ pnpm build
 
 ## Run
 
-Execute the health check:
+### Basic System Prompt Generation
+
+Execute the basic system prompt generator:
 
 ```bash
 pnpm start
@@ -65,25 +81,66 @@ This will:
 
 - Connect to MotherDuck
 - Run a health check using `SELECT version()`
+- Generate a comprehensive system prompt with database metadata
 - Display the DuckDB version information
-- Verify the connection is working properly
+
+### LLM-Enriched System Prompt
+
+Execute the LLM enrichment process:
+
+```bash
+pnpm llm-enrich
+```
+
+This will:
+
+- Connect to MotherDuck
+- Generate the base system prompt
+- Use Claude to analyze and enrich the prompt with business context
+- Interactively ask clarifying questions if needed
+- Output an enriched system prompt
+
+**Note:** Requires `ANTHROPIC_API_KEY` to be set in your `.env` file
 
 ## Project Structure
 
 ```
 auto-meta/
 ├── src/
-│   ├── index.ts          # Main entry point
-│   └── db/
-│       └── connection.ts  # MotherDuck connection and health check
+│   ├── index.ts          # Basic prompt generation entry point
+│   ├── llm-index.ts      # LLM enrichment entry point
+│   ├── promptBuilder.ts  # System prompt builder
+│   ├── types.ts          # Shared type definitions
+│   ├── db/
+│   │   └── connection.ts # MotherDuck connection adapter
+│   ├── adapters/
+│   │   └── IDatabaseAdapter.ts # Database adapter interface
+│   └── llm/
+│       ├── claude-provider.ts  # Claude API provider
+│       ├── enricher.ts         # LLM enrichment orchestrator
+│       ├── types.ts            # LLM-specific types
+│       └── tools/              # LLM tools for database exploration
 ├── package.json
 ├── tsconfig.json
-├── .env.example           # Template for environment variables
+├── .env                   # Environment variables (create from setup)
 └── README.md
 ```
 
 ## Technologies
 
 - **DuckDB Node.js client**: Official driver that supports MotherDuck connections
+- **Anthropic Claude SDK**: For LLM-powered schema enrichment
+- **Zod**: Runtime type validation for tool schemas
 - **dotenv**: Environment variable management
 - **TypeScript**: Type safety and modern JavaScript features
+
+## Environment Variables Reference
+
+| Variable | Required | Default | Description |
+|----------|----------|---------|-------------|
+| `MOTHERDUCK_TOKEN` | Yes | - | Your MotherDuck access token |
+| `MOTHERDUCK_DATABASE` | Yes | - | MotherDuck database name |
+| `MOTHERDUCK_SCHEMA` | Yes | - | Database schema name (e.g., `main`) |
+| `ANTHROPIC_API_KEY` | Yes (for LLM) | - | Anthropic API key for Claude |
+| `CLAUDE_MODEL` | No | `claude-sonnet-4.5-20250514` | Claude model version |
+| `MAX_THINKING_TOKENS` | No | `10000` | Max tokens for thinking budget |

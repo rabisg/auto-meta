@@ -30,9 +30,9 @@ export interface ColumnStatistics {
   unique_count?: number;
   null_count?: number;
   null_percentage?: number;
-  min_value?: any;
-  max_value?: any;
-  sample_values?: any[];
+  min_value?: unknown;
+  max_value?: unknown;
+  sample_values?: unknown[];
 }
 
 export interface TableStatistics {

@@ -26,7 +26,7 @@ const MOTHERDUCK_SYSTEM_TABLES = [
 
 interface QueryResult {
   success: boolean;
-  data?: any[];
+  data?: Record<string, unknown>[];
   rowCount?: number;
   error?: string;
 }
@@ -199,13 +199,13 @@ class MotherDuckConnection implements IDatabaseAdapter {
 
     // Filter out MotherDuck system tables
     const filteredData = result.data.filter(
-      (row: any) => !MOTHERDUCK_SYSTEM_TABLES.includes(row.table_name)
+      (row) => !MOTHERDUCK_SYSTEM_TABLES.includes(row.table_name as string)
     );
 
-    return filteredData.map((row: any) => ({
-      table_name: row.table_name,
-      table_type: row.table_type,
-      row_count: row.row_count,
+    return filteredData.map((row) => ({
+      table_name: row.table_name as string,
+      table_type: row.table_type as string,
+      row_count: row.row_count as number | undefined,
     }));
   }
 
@@ -227,11 +227,11 @@ class MotherDuckConnection implements IDatabaseAdapter {
       );
     }
 
-    return result.data.map((row: any) => ({
-      column_name: row.column_name,
-      data_type: row.data_type,
-      is_nullable: row.is_nullable,
-      column_default: row.column_default,
+    return result.data.map((row) => ({
+      column_name: row.column_name as string,
+      data_type: row.data_type as string,
+      is_nullable: row.is_nullable as string,
+      column_default: row.column_default as string | null,
       is_primary_key: false, // DuckDB doesn't expose this easily
       is_unique: false,
     }));
@@ -242,7 +242,10 @@ class MotherDuckConnection implements IDatabaseAdapter {
     return [];
   }
 
-  async getSampleData(tableName: string, limit: number = 5): Promise<any[]> {
+  async getSampleData(
+    tableName: string,
+    limit: number = 5
+  ): Promise<Record<string, unknown>[]> {
     const result = await this.executeQuery(
       `SELECT * FROM ${this.schema}.${tableName} LIMIT ${limit}`
     );
@@ -295,7 +298,7 @@ class MotherDuckConnection implements IDatabaseAdapter {
       ) {
         const stat = statsResult.data[0];
         columnStats.push({
-          column_name: stat.column_name,
+          column_name: stat.column_name as string,
           unique_count: Number(stat.unique_count),
           null_count: Number(stat.null_count),
           null_percentage: Number(stat.null_percentage),

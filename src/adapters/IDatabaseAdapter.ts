@@ -46,7 +46,10 @@ export interface IDatabaseAdapter {
   /**
    * Get sample data from a table
    */
-  getSampleData(tableName: string, limit?: number): Promise<any[]>;
+  getSampleData(
+    tableName: string,
+    limit?: number
+  ): Promise<Record<string, unknown>[]>;
 
   /**
    * Get statistics for a specific table

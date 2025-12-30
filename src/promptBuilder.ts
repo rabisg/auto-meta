@@ -75,7 +75,7 @@ export class PromptBuilder {
       if (relationships.length > 0) {
         prompt += `## Foreign Key Relationships\n\n`;
         for (const rel of relationships) {
-          prompt += `- **${rel.from_table}.${rel.from_column}** → **${rel.to_table}.${rel.to_column}**\n`;
+          prompt += `- **${rel.from_table}.${rel.from_column}** -> **${rel.to_table}.${rel.to_column}**\n`;
         }
         prompt += `\n`;
       }
@@ -203,9 +203,9 @@ export class PromptBuilder {
       section += `**Relationships:**\n\n`;
       for (const rel of tableRelationships) {
         if (rel.from_table === table.table_name) {
-          section += `- ${rel.from_table}.${rel.from_column} → ${rel.to_table}.${rel.to_column} (Foreign Key)\n`;
+          section += `- ${rel.from_table}.${rel.from_column} -> ${rel.to_table}.${rel.to_column} (Foreign Key)\n`;
         } else {
-          section += `- ${rel.from_table}.${rel.from_column} → ${rel.to_table}.${rel.to_column} (Referenced by)\n`;
+          section += `- ${rel.from_table}.${rel.from_column} -> ${rel.to_table}.${rel.to_column} (Referenced by)\n`;
         }
       }
       section += `\n`;
