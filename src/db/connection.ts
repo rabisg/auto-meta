@@ -1,14 +1,28 @@
-import * as duckdb from "duckdb";
-import * as dotenv from "dotenv";
+import { DuckDBInstance, DuckDBConnection } from "@duckdb/node-api";
+import {
+  IDatabaseAdapter,
+  HealthCheckResult,
+} from "../adapters/IDatabaseAdapter";
+import {
+  TableInfo,
+  ColumnSchema,
+  ForeignKeyRelationship,
+  ColumnStatistics,
+  TableStatistics,
+  DatabaseInfo,
+} from "../types";
 
-// Load environment variables
-dotenv.config();
-
-interface HealthCheckResult {
-  success: boolean;
-  version?: string;
-  error?: string;
-}
+// MotherDuck system tables to ignore when building prompts
+const MOTHERDUCK_SYSTEM_TABLES = [
+  "database_snapshots",
+  "databases",
+  "owned_shares",
+  "query_history",
+  "recent_queries",
+  "shared_with_me",
+  "storage_info",
+  "storage_info_history",
+];
 
 interface QueryResult {
   success: boolean;
@@ -17,90 +31,107 @@ interface QueryResult {
   error?: string;
 }
 
-class MotherDuckConnection {
-  private db: duckdb.Database | null = null;
-  private conn: duckdb.Connection | null = null;
+/**
+ * Wraps a promise with a timeout
+ * @param promise The promise to wrap
+ * @param ms Timeout in milliseconds
+ * @param errorMessage Custom error message for timeout
+ */
+async function withTimeout<T>(
+  promise: Promise<T>,
+  ms: number,
+  errorMessage: string = `Operation timed out after ${ms}ms`
+): Promise<T> {
+  const timeout = new Promise<never>((_, reject) =>
+    setTimeout(() => reject(new Error(errorMessage)), ms)
+  );
+  return Promise.race([promise, timeout]);
+}
+
+class MotherDuckConnection implements IDatabaseAdapter {
+  private instance: DuckDBInstance | null = null;
+  private conn: DuckDBConnection | null = null;
+  private token: string;
+  private database: string;
+  private schema: string;
 
   constructor() {
     const token = process.env.MOTHERDUCK_TOKEN;
     const database = process.env.MOTHERDUCK_DATABASE;
+    const schema = process.env.MOTHERDUCK_SCHEMA;
 
-    if (!token) {
-      throw new Error("MOTHERDUCK_TOKEN is not set in environment variables");
-    }
-
-    if (!database) {
+    if (!token || token.trim() === "") {
       throw new Error(
-        "MOTHERDUCK_DATABASE is not set in environment variables"
+        "MOTHERDUCK_TOKEN is not set in environment variables. " +
+          "Please set it in your .env file."
       );
     }
 
-    // Initialize DuckDB database with MotherDuck connection
-    this.db = new duckdb.Database(":memory:");
+    if (token === "your_motherduck_token_here") {
+      throw new Error(
+        "MOTHERDUCK_TOKEN is still set to the placeholder value. " +
+          "Please replace it with your actual MotherDuck token from https://motherduck.com/"
+      );
+    }
+
+    if (!database || database.trim() === "") {
+      throw new Error(
+        "MOTHERDUCK_DATABASE is not set in environment variables. " +
+          "Please set it in your .env file."
+      );
+    }
+
+    if (!schema || schema.trim() === "") {
+      throw new Error(
+        "MOTHERDUCK_SCHEMA is not set in environment variables. " +
+          "Please set it in your .env file (e.g., main, hn, kaggle, nyc, stackoverflow_survey, who)."
+      );
+    }
+
+    this.token = token;
+    this.database = database;
+    this.schema = schema;
   }
 
-  private async connect(): Promise<duckdb.Connection> {
+  private async connect(): Promise<DuckDBConnection> {
     if (this.conn) {
       return this.conn;
     }
 
-    return new Promise((resolve, reject) => {
-      if (!this.db) {
-        reject(new Error("Database not initialized"));
-        return;
-      }
+    // Set MotherDuck token as environment variable for the extension to read
+    process.env.motherduck_token = this.token;
 
-      (this.db as any).connect(
-        (err: Error | null, connection: duckdb.Connection) => {
-          if (err) {
-            reject(err);
-            return;
-          }
-          this.conn = connection;
-          resolve(connection);
-        }
-      );
-    });
+    // Create DuckDB instance with MotherDuck connection string
+    // This automatically loads the MotherDuck extension and connects
+    this.instance = await DuckDBInstance.create(`md:${this.database}`);
+
+    // Connect to the instance
+    this.conn = await this.instance.connect();
+
+    // Switch to the database
+    await this.conn.run(`USE ${this.database}`);
+
+    return this.conn;
   }
 
   async healthCheck(): Promise<HealthCheckResult> {
     try {
-      const connection = await this.connect();
-      const token = process.env.MOTHERDUCK_TOKEN;
-      const database = process.env.MOTHERDUCK_DATABASE;
+      const result = await withTimeout(
+        this.executeQuery("SELECT version() as version"),
+        30000,
+        "Connection timeout: MotherDuck took too long to respond (30s)"
+      );
 
-      // First, attach to MotherDuck database
-      await new Promise<void>((resolve, reject) => {
-        connection.run(
-          `ATTACH 'md:${database}?motherduck_token=${token}' AS md`,
-          (err) => {
-            if (err) reject(err);
-            else resolve();
-          }
-        );
-      });
-
-      // Then check version
-      const result = await new Promise<any>((resolve, reject) => {
-        connection.all("SELECT version() as version", (err, rows) => {
-          if (err) {
-            reject(err);
-            return;
-          }
-          resolve(rows);
-        });
-      });
-
-      if (result && result.length > 0) {
+      if (result.success && result.data && result.data.length > 0) {
         return {
           success: true,
-          version: result[0].version,
+          version: result.data[0].version as string,
         };
       }
 
       return {
         success: false,
-        error: "No version information returned",
+        error: result.error || "No version information returned",
       };
     } catch (error) {
       return {
@@ -113,35 +144,19 @@ class MotherDuckConnection {
   async executeQuery(sql: string): Promise<QueryResult> {
     try {
       const connection = await this.connect();
-      const token = process.env.MOTHERDUCK_TOKEN;
-      const database = process.env.MOTHERDUCK_DATABASE;
 
-      // Ensure MotherDuck is attached
-      await new Promise<void>((resolve, reject) => {
-        connection.run(
-          `ATTACH IF NOT EXISTS 'md:${database}?motherduck_token=${token}' AS md`,
-          (err) => {
-            if (err) reject(err);
-            else resolve();
-          }
-        );
-      });
-
-      // Execute the query
-      const result = await new Promise<any[]>((resolve, reject) => {
-        connection.all(sql, (err, rows) => {
-          if (err) {
-            reject(err);
-            return;
-          }
-          resolve(rows);
-        });
-      });
+      // Execute the query (connection is already to MotherDuck database)
+      const result = await connection.run(sql);
+      const rows = await result.getRows();
 
       return {
         success: true,
-        data: result,
-        rowCount: result.length,
+        data: rows.map((row) =>
+          Object.fromEntries(
+            result.columnNames().map((name, idx) => [name, row[idx]])
+          )
+        ),
+        rowCount: rows.length,
       };
     } catch (error) {
       return {
@@ -152,20 +167,147 @@ class MotherDuckConnection {
   }
 
   async close(): Promise<void> {
-    return new Promise((resolve, reject) => {
-      if (this.conn) {
-        this.conn.close((err) => {
-          if (err) {
-            reject(err);
-            return;
-          }
-          this.conn = null;
-          resolve();
+    // Connection cleanup - Neo API handles this automatically
+    this.conn = null;
+    this.instance = null;
+  }
+
+  // IDatabaseAdapter implementation methods
+
+  async getDatabaseInfo(): Promise<DatabaseInfo> {
+    const result = await this.executeQuery("SELECT version()");
+    return {
+      name: this.database,
+      type: "DuckDB/MotherDuck",
+      version: result.data?.[0]?.[0] as string | undefined,
+    };
+  }
+
+  async getTables(): Promise<TableInfo[]> {
+    const result = await this.executeQuery(`
+      SELECT
+        table_name,
+        table_type
+      FROM information_schema.tables
+      WHERE table_schema = '${this.schema}'
+      ORDER BY table_name
+    `);
+
+    if (!result.success || !result.data) {
+      throw new Error(result.error || "Failed to get tables");
+    }
+
+    // Filter out MotherDuck system tables
+    const filteredData = result.data.filter(
+      (row: any) => !MOTHERDUCK_SYSTEM_TABLES.includes(row.table_name)
+    );
+
+    return filteredData.map((row: any) => ({
+      table_name: row.table_name,
+      table_type: row.table_type,
+      row_count: row.row_count,
+    }));
+  }
+
+  async getTableSchema(tableName: string): Promise<ColumnSchema[]> {
+    const result = await this.executeQuery(`
+      SELECT
+        column_name,
+        data_type,
+        is_nullable,
+        column_default
+      FROM information_schema.columns
+      WHERE table_name = '${tableName}' AND table_schema = '${this.schema}'
+      ORDER BY ordinal_position
+    `);
+
+    if (!result.success || !result.data) {
+      throw new Error(
+        result.error || `Failed to get schema for table ${tableName}`
+      );
+    }
+
+    return result.data.map((row: any) => ({
+      column_name: row.column_name,
+      data_type: row.data_type,
+      is_nullable: row.is_nullable,
+      column_default: row.column_default,
+      is_primary_key: false, // DuckDB doesn't expose this easily
+      is_unique: false,
+    }));
+  }
+
+  async getForeignKeyRelationships(): Promise<ForeignKeyRelationship[]> {
+    // DuckDB doesn't support foreign keys in the same way as other databases
+    return [];
+  }
+
+  async getSampleData(tableName: string, limit: number = 5): Promise<any[]> {
+    const result = await this.executeQuery(
+      `SELECT * FROM ${this.schema}.${tableName} LIMIT ${limit}`
+    );
+
+    if (!result.success || !result.data) {
+      throw new Error(
+        result.error || `Failed to get sample data from ${tableName}`
+      );
+    }
+
+    return result.data;
+  }
+
+  async getTableStatistics(tableName: string): Promise<TableStatistics> {
+    // Get row count
+    const countResult = await this.executeQuery(
+      `SELECT COUNT(*) as row_count FROM ${this.schema}.${tableName}`
+    );
+
+    if (
+      !countResult.success ||
+      !countResult.data ||
+      countResult.data.length === 0
+    ) {
+      throw new Error(
+        countResult.error || `Failed to get statistics for table ${tableName}`
+      );
+    }
+
+    const rowCount = Number(countResult.data[0].row_count) || 0;
+
+    // Get column statistics
+    const columns = await this.getTableSchema(tableName);
+    const columnStats: ColumnStatistics[] = [];
+
+    for (const column of columns) {
+      const statsResult = await this.executeQuery(`
+        SELECT
+          '${column.column_name}' as column_name,
+          COUNT(DISTINCT "${column.column_name}") as unique_count,
+          COUNT(*) - COUNT("${column.column_name}") as null_count,
+          CAST((COUNT(*) - COUNT("${column.column_name}")) * 100.0 / NULLIF(COUNT(*), 0) AS DECIMAL(5,2)) as null_percentage
+        FROM ${this.schema}.${tableName}
+      `);
+
+      if (
+        statsResult.success &&
+        statsResult.data &&
+        statsResult.data.length > 0
+      ) {
+        const stat = statsResult.data[0];
+        columnStats.push({
+          column_name: stat.column_name,
+          unique_count: Number(stat.unique_count),
+          null_count: Number(stat.null_count),
+          null_percentage: Number(stat.null_percentage),
         });
-      } else {
-        resolve();
       }
-    });
+    }
+
+    return {
+      table_name: tableName,
+      row_count: rowCount,
+      column_stats: columnStats,
+    };
   }
 }
 
